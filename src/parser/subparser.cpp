@@ -958,6 +958,7 @@ static void explodeAnyTLS(const std::string &link, Proxy &node)
     commonConstruct(node, ProxyType::AnyTLS, group.empty() ? ANYTLS_DEFAULT_GROUP : group, remark, server, port,
                     getUrlArg(query, "udp"), getUrlArg(query, "tfo"), scv, tribool(), "");
     node.Password = urlDecode(replaceAllDistinct(password, "+", "%2B"));
+    node.IPVersion = urlDecode(getUrlArg(query, "ip-version"));
     node.SNI = urlDecode(getUrlArg(query, "sni"));
     node.ClientFingerprint = urlDecode(getUrlArg(query, "fp"));
     std::string alpn = urlDecode(getUrlArg(query, "alpn"));
@@ -1005,6 +1006,7 @@ void explodeVless(std::string vless, Proxy &node)
     flow = getUrlArg(addition, "flow");
     reality_public_key = getUrlArg(addition, "pbk");
     reality_short_id = getUrlArg(addition, "sid");
+    node.IPVersion = urlDecode(getUrlArg(addition, "ip-version"));
     node.RealitySupportX25519MLKEM768 = getUrlArg(addition, "support-x25519mlkem768");
     client_fingerprint = getUrlArg(addition, "fp");
     tfo = getUrlArg(addition, "tfo");
@@ -1214,6 +1216,7 @@ void explodeClash(Node yamlnode, std::vector<Proxy> &nodes)
         singleproxy["server"] >>= server;
         singleproxy["port"] >>= port;
         singleproxy["underlying-proxy"] >>= underlying_proxy;
+        singleproxy["ip-version"] >>= node.IPVersion;
         if(port.empty() || port == "0")
         {
             // hysteria2 may use a port range (ports: "21600-21799") with no single port field
@@ -1717,6 +1720,7 @@ void explodeStdHysteria2(std::string hysteria2, Proxy &node) {
     sni = getUrlArg(addition, "sni");
     fingerprint = getUrlArg(addition, "pinSHA256");
     ports = getUrlArg(addition, "ports");
+    node.IPVersion = urlDecode(getUrlArg(addition, "ip-version"));
     if (ports.empty())
         ports = port;
     if (remarks.empty())

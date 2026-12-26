@@ -135,6 +135,7 @@ struct Proxy
     uint32_t CWND = 0;
 
     String Flow;
+    String IPVersion;
     String RealityPublicKey;
     String RealityShortId;
     tribool RealitySupportX25519MLKEM768;

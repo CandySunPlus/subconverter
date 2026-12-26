@@ -282,6 +282,8 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
         singleproxy["name"] = x.Remark;
         singleproxy["server"] = x.Hostname;
         singleproxy["port"] = x.Port;
+        if(!x.IPVersion.empty())
+            singleproxy["ip-version"] = x.IPVersion;
 
         switch(x.Type)
         {
