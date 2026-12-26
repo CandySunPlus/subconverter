@@ -129,7 +129,8 @@ bool applyMatcher(const std::string &rule, std::string &real_rule, const Proxy &
         {ProxyType::WireGuard,    "WIREGUARD"},
         {ProxyType::Hysteria,     "HYSTERIA"},
         {ProxyType::Hysteria2,    "HYSTERIA2"},
-        {ProxyType::VLESS,        "VLESS"}
+        {ProxyType::VLESS,        "VLESS"},
+        {ProxyType::AnyTLS,       "ANYTLS"}
     };
     if(startsWith(rule, "!!GROUP="))
     {
@@ -559,6 +560,28 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
             if (x.HopInterval)
                 singleproxy["hop-interval"] = x.HopInterval;
             break;
+        case ProxyType::AnyTLS:
+            singleproxy["type"] = "anytls";
+            singleproxy["password"] = x.Password;
+            if(!x.SNI.empty())
+                singleproxy["sni"] = x.SNI;
+            if(!x.ClientFingerprint.empty())
+                singleproxy["client-fingerprint"] = x.ClientFingerprint;
+            if(!x.Fingerprint.empty())
+                singleproxy["fingerprint"] = x.Fingerprint;
+            if(!scv.is_undef())
+                singleproxy["skip-cert-verify"] = scv.get();
+            if(!x.Alpn.empty())
+                singleproxy["alpn"] = x.Alpn;
+            if(x.IdleSessionCheckInterval >= 0)
+                singleproxy["idle-session-check-interval"] = x.IdleSessionCheckInterval;
+            if(x.IdleSessionTimeout >= 0)
+                singleproxy["idle-session-timeout"] = x.IdleSessionTimeout;
+            if(x.MinIdleSession >= 0)
+                singleproxy["min-idle-session"] = x.MinIdleSession;
+            if(!x.DisableReuse.is_undef())
+                singleproxy["disable-reuse"] = x.DisableReuse.get();
+            break;
         case ProxyType::VLESS:
             singleproxy["type"] = "vless";
             singleproxy["uuid"] = x.UserId;
@@ -572,6 +595,8 @@ void proxyToClash(std::vector<Proxy> &nodes, YAML::Node &yamlnode, const ProxyGr
                 singleproxy["reality-opts"]["public-key"] = x.RealityPublicKey;
                 if(!x.RealityShortId.empty())
                     singleproxy["reality-opts"]["short-id"] = x.RealityShortId;
+                if(!x.RealitySupportX25519MLKEM768.is_undef())
+                    singleproxy["reality-opts"]["support-x25519mlkem768"] = x.RealitySupportX25519MLKEM768.get();
             }
             if(!x.Host.empty())
                 singleproxy["servername"] = x.Host;

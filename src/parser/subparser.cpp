@@ -936,6 +936,39 @@ void explodeTrojan(std::string trojan, Proxy &node)
     trojanConstruct(node, group, remark, server, port, psk, network, host, path, true, tribool(), tfo, scv);
 }
 
+static void explodeAnyTLS(const std::string &link, Proxy &node)
+{
+    std::string password, server, port, query, remark;
+    if(regGetMatch(link, R"(^anytls://([^@/?#]+)@(\[[^\]]+\]|[^:/?#@]+):([0-9]{1,5})/?(?:\?([^#]*))?(?:#(.*))?$)",
+                   6, nullptr, &password, &server, &port, &query, &remark))
+        return;
+    int number = to_int(port);
+    if(number < 1 || number > 65535)
+        return;
+    if(remark.empty())
+        remark = server + ":" + port;
+    else
+        remark = urlDecode(remark);
+    if(server.front() == '[')
+        server = server.substr(1, server.size() - 2);
+
+    std::string group = urlDecode(getUrlArg(query, "group"));
+    tribool scv(getUrlArg(query, "insecure"));
+    scv.define(getUrlArg(query, "allowInsecure"));
+    commonConstruct(node, ProxyType::AnyTLS, group.empty() ? ANYTLS_DEFAULT_GROUP : group, remark, server, port,
+                    getUrlArg(query, "udp"), getUrlArg(query, "tfo"), scv, tribool(), "");
+    node.Password = urlDecode(replaceAllDistinct(password, "+", "%2B"));
+    node.SNI = urlDecode(getUrlArg(query, "sni"));
+    node.ClientFingerprint = urlDecode(getUrlArg(query, "fp"));
+    std::string alpn = urlDecode(getUrlArg(query, "alpn"));
+    if(!alpn.empty())
+        node.Alpn = split(alpn, ",");
+    node.IdleSessionCheckInterval = to_int(getUrlArg(query, "idle-session-check-interval"), -1);
+    node.IdleSessionTimeout = to_int(getUrlArg(query, "idle-session-timeout"), -1);
+    node.MinIdleSession = to_int(getUrlArg(query, "min-idle-session"), -1);
+    node.DisableReuse = getUrlArg(query, "disable-reuse");
+}
+
 void explodeVless(std::string vless, Proxy &node)
 {
     std::string server, port, uuid, addition, group, remark, host, path, network, flow;
@@ -972,6 +1005,7 @@ void explodeVless(std::string vless, Proxy &node)
     flow = getUrlArg(addition, "flow");
     reality_public_key = getUrlArg(addition, "pbk");
     reality_short_id = getUrlArg(addition, "sid");
+    node.RealitySupportX25519MLKEM768 = getUrlArg(addition, "support-x25519mlkem768");
     client_fingerprint = getUrlArg(addition, "fp");
     tfo = getUrlArg(addition, "tfo");
     scv = getUrlArg(addition, "allowInsecure");
@@ -1447,6 +1481,25 @@ void explodeClash(Node yamlnode, std::vector<Proxy> &nodes)
 
             hysteria2Construct(node, group, ps, server, port, ports, up, down, password, obfs, obfs_password, sni, fingerprint, alpn, ca, ca_str, cwnd, hop_interval, tfo, scv, underlying_proxy);
             break;
+        case "anytls"_hash:
+            singleproxy["password"] >>= password;
+            if(password.empty())
+                continue;
+            tfo.define(safe_as<std::string>(singleproxy["tfo"]));
+            commonConstruct(node, ProxyType::AnyTLS, ANYTLS_DEFAULT_GROUP, ps, server, port, udp, tfo, scv, tribool(), underlying_proxy);
+            node.Password = password;
+            singleproxy["sni"] >>= node.SNI;
+            singleproxy["client-fingerprint"] >>= node.ClientFingerprint;
+            singleproxy["fingerprint"] >>= node.Fingerprint;
+            if(singleproxy["alpn"].IsSequence())
+                singleproxy["alpn"] >>= node.Alpn;
+            else if(singleproxy["alpn"].IsScalar())
+                node.Alpn = split(singleproxy["alpn"].as<std::string>(), ",");
+            singleproxy["idle-session-check-interval"] >> node.IdleSessionCheckInterval;
+            singleproxy["idle-session-timeout"] >> node.IdleSessionTimeout;
+            singleproxy["min-idle-session"] >> node.MinIdleSession;
+            node.DisableReuse = safe_as<std::string>(singleproxy["disable-reuse"]);
+            break;
         case "vless"_hash:
         {
             group = VLESS_DEFAULT_GROUP;
@@ -1462,6 +1515,7 @@ void explodeClash(Node yamlnode, std::vector<Proxy> &nodes)
             {
                 singleproxy["reality-opts"]["public-key"] >>= vless_reality_public_key;
                 singleproxy["reality-opts"]["short-id"] >>= vless_reality_short_id;
+                node.RealitySupportX25519MLKEM768 = safe_as<std::string>(singleproxy["reality-opts"]["support-x25519mlkem768"]);
             }
             singleproxy["client-fingerprint"] >>= vless_client_fingerprint;
             switch(hash_(vless_network))
@@ -2580,6 +2634,8 @@ void explode(const std::string &link, Proxy &node)
         explodeTrojan(link, node);
     else if(startsWith(link, "vless://"))
         explodeVless(link, node);
+    else if(startsWith(link, "anytls://"))
+        explodeAnyTLS(link, node);
     else if (strFind(link, "hysteria2://") || strFind(link, "hy2://"))
         explodeHysteria2(link, node);
     else if(isLink(link))

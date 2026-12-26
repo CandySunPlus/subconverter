@@ -23,7 +23,8 @@ enum class ProxyType
     WireGuard,
     Hysteria,
     Hysteria2,
-    VLESS
+    VLESS,
+    AnyTLS
 };
 
 inline String getProxyTypeName(ProxyType type)
@@ -54,6 +55,8 @@ inline String getProxyTypeName(ProxyType type)
         return "Hysteria2";
     case ProxyType::VLESS:
         return "VLESS";
+    case ProxyType::AnyTLS:
+        return "AnyTLS";
     default:
         return "Unknown";
     }
@@ -134,7 +137,13 @@ struct Proxy
     String Flow;
     String RealityPublicKey;
     String RealityShortId;
+    tribool RealitySupportX25519MLKEM768;
     String ClientFingerprint;
+
+    int IdleSessionCheckInterval = -1;
+    int IdleSessionTimeout = -1;
+    int MinIdleSession = -1;
+    tribool DisableReuse;
 };
 
 #define SS_DEFAULT_GROUP "SSProvider"
@@ -148,5 +157,6 @@ struct Proxy
 #define HYSTERIA_DEFAULT_GROUP "HysteriaProvider"
 #define HYSTERIA2_DEFAULT_GROUP "Hysteria2Provider"
 #define VLESS_DEFAULT_GROUP "VLESSProvider"
+#define ANYTLS_DEFAULT_GROUP "AnyTLSProvider"
 
 #endif // PROXY_H_INCLUDED
