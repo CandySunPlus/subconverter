@@ -297,13 +297,34 @@ std::string buildSocks5ProxyString(const std::string &addr, int port, const std:
     return proxystr;
 }
 
+static std::string extractLastHeaderValue(const std::string &headers, const std::string &header_name)
+{
+    std::istringstream iss(headers);
+    std::string line, value;
+    std::string target = toLower(header_name);
+
+    while(std::getline(iss, line))
+    {
+        if(!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if(startsWith(line, "HTTP/"))
+        {
+            value.clear();
+            continue;
+        }
+        std::string::size_type pos = line.find(':');
+        if(pos == std::string::npos)
+            continue;
+        if(toLower(trimWhitespace(line.substr(0, pos), true, true)) == target)
+            value = trimWhitespace(line.substr(pos + 1), true, true);
+    }
+    return value;
+}
+
 std::string webGet(const std::string &url, const std::string &proxy, unsigned int cache_ttl, std::string *response_headers, string_icase_map *request_headers)
 {
     int return_code = 0;
     std::string content;
-
-    FetchArgument argument {HTTP_GET, url, proxy, nullptr, request_headers, nullptr, cache_ttl};
-    FetchResult fetch_res {&return_code, &content, response_headers, nullptr};
 
     if (startsWith(url, "data:"))
         return dataGet(url);
@@ -314,7 +335,8 @@ std::string webGet(const std::string &url, const std::string &proxy, unsigned in
         const std::string url_md5 = getMD5(url);
         const std::string path = "cache/" + url_md5, path_header = path + "_header";
         struct stat result {};
-        if(stat(path.data(), &result) == 0) // cache exist
+        bool cache_exists = stat(path.data(), &result) == 0;
+        if(cache_exists) // cache exist
         {
             time_t mtime = result.st_mtime, now = time(nullptr); // get cache modified time and current time
             if(difftime(now, mtime) <= cache_ttl) // within TTL
@@ -327,38 +349,122 @@ std::string webGet(const std::string &url, const std::string &proxy, unsigned in
                     *response_headers = fileGet(path_header, true);
                 return fileGet(path, true);
             }
-            writeLog(0, "CACHE MISS: '" + url + "', TTL timeout, creating new cache."); // out of TTL
+            writeLog(0, "CACHE MISS: '" + url + "', TTL timeout, revalidating cache."); // out of TTL
         }
         else
             writeLog(0, "CACHE NOT EXIST: '" + url + "', creating new cache.");
-        //content = curlGet(url, proxy, response_headers, return_code); // try to fetch data
+
+        string_icase_map effective_headers;
+        const string_icase_map *fetch_request_headers = request_headers;
+        bool sent_conditional = false;
+
+        if(cache_exists)
+        {
+            std::string cached_headers;
+            {
+                cache_rw_lock.readLock();
+                defer(cache_rw_lock.readUnlock();)
+                cached_headers = fileGet(path_header, true);
+            }
+            std::string cached_etag = extractLastHeaderValue(cached_headers, "etag");
+            std::string cached_last_modified = extractLastHeaderValue(cached_headers, "last-modified");
+            if(!cached_etag.empty() || !cached_last_modified.empty())
+            {
+                if(request_headers)
+                    effective_headers = *request_headers;
+                if(!cached_etag.empty() && !effective_headers.contains("If-None-Match"))
+                {
+                    effective_headers.emplace("If-None-Match", cached_etag);
+                    sent_conditional = true;
+                }
+                if(!cached_last_modified.empty() && !effective_headers.contains("If-Modified-Since"))
+                {
+                    effective_headers.emplace("If-Modified-Since", cached_last_modified);
+                    sent_conditional = true;
+                }
+                if(sent_conditional)
+                    fetch_request_headers = &effective_headers;
+            }
+        }
+
+        std::string resp_headers_buf;
+        FetchArgument argument {HTTP_GET, url, proxy, nullptr, fetch_request_headers, nullptr, cache_ttl};
+        FetchResult fetch_res {&return_code, &content, &resp_headers_buf, nullptr};
         curlGet(argument, fetch_res);
+
+        if(sent_conditional && return_code == 304)
+        {
+            bool cache_ok = false;
+            {
+                cache_rw_lock.writeLock();
+                defer(cache_rw_lock.writeUnlock();)
+                if(fileExist(path, true))
+                {
+                    content = fileGet(path, true);
+                    std::string old_headers = fileGet(path_header, true);
+                    if(old_headers.empty() && !resp_headers_buf.empty())
+                        fileWrite(path_header, resp_headers_buf, true);
+                    if(response_headers)
+                        *response_headers = old_headers.empty() ? resp_headers_buf : old_headers;
+                    fileTouch(path);
+                    cache_ok = true;
+                }
+            }
+            if(cache_ok)
+            {
+                writeLog(0, "CACHE REVALIDATED: '" + url + "', upstream returned 304 Not Modified.");
+                return content;
+            }
+            // cache was deleted while 304 was in flight; refetch unconditionally
+            resp_headers_buf.clear();
+            content.clear();
+            return_code = 0;
+            FetchArgument retry_arg {HTTP_GET, url, proxy, nullptr, request_headers, nullptr, cache_ttl};
+            FetchResult retry_res {&return_code, &content, &resp_headers_buf, nullptr};
+            curlGet(retry_arg, retry_res);
+        }
+
         if(return_code == 200) // success, save new cache
         {
             //guarded_mutex guard(cache_rw_lock);
-            cache_rw_lock.writeLock();
-            defer(cache_rw_lock.writeUnlock();)
-            fileWrite(path, content, true);
+            {
+                cache_rw_lock.writeLock();
+                defer(cache_rw_lock.writeUnlock();)
+                fileWrite(path, content, true);
+                fileWrite(path_header, resp_headers_buf, true);
+            }
             if(response_headers)
-                fileWrite(path_header, *response_headers, true);
+                *response_headers = resp_headers_buf;
         }
         else
         {
-            if(fileExist(path) && global.serveCacheOnFetchFail) // failed, check if cache exist
+            bool served_stale = false;
+            if(global.serveCacheOnFetchFail) // failed, check if cache exist
             {
-                writeLog(0, "Fetch failed. Serving cached content."); // cache exist, serving cache
-                //guarded_mutex guard(cache_rw_lock);
                 cache_rw_lock.readLock();
                 defer(cache_rw_lock.readUnlock();)
-                content = fileGet(path, true);
-                if(response_headers)
-                    *response_headers = fileGet(path_header, true);
+                if(fileExist(path, true))
+                {
+                    content = fileGet(path, true);
+                    if(response_headers)
+                        *response_headers = fileGet(path_header, true);
+                    served_stale = true;
+                }
             }
+            if(served_stale)
+                writeLog(0, "Fetch failed. Serving cached content."); // cache exist, serving cache
             else
+            {
+                if(response_headers)
+                    *response_headers = resp_headers_buf;
                 writeLog(0, "Fetch failed. No local cache available."); // cache not exist or not allow to serve cache, serving nothing
+            }
         }
         return content;
     }
+
+    FetchArgument argument {HTTP_GET, url, proxy, nullptr, request_headers, nullptr, cache_ttl};
+    FetchResult fetch_res {&return_code, &content, response_headers, nullptr};
     //return curlGet(url, proxy, response_headers, return_code);
     curlGet(argument, fetch_res);
     return content;

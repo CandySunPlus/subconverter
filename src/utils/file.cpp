@@ -1,6 +1,11 @@
 #include <string>
 #include <fstream>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <sys/utime.h>
+#else
+#include <utime.h>
+#endif // _WIN32
 
 #include "utils/string.h"
 
@@ -104,7 +109,18 @@ int fileWrite(const std::string &path, const std::string &content, bool overwrit
     */
     const char *mode = overwrite ? "wb" : "ab";
     std::FILE *fp = std::fopen(path.c_str(), mode);
+    if(!fp)
+        return -1;
     std::fwrite(content.c_str(), 1, content.size(), fp);
     std::fclose(fp);
     return 0;
+}
+
+bool fileTouch(const std::string &path)
+{
+#ifdef _WIN32
+    return _utime(path.c_str(), nullptr) == 0;
+#else
+    return utime(path.c_str(), nullptr) == 0;
+#endif // _WIN32
 }
